@@ -1,0 +1,16 @@
+bin/
+obj/
+.vs/
+artifacts/
+logs/
+TestResults/
+config.local.json
+models/
+tools/
+*.suo
+*.user
+*.onnx
+*.ckpt
+*.pth
+plugins/*.dll
+plugins/*.pdb
