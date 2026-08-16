@@ -7,7 +7,7 @@ using VoiceHub.Core;
 
 namespace VoiceHub.Plugins.Asr;
 
-public sealed class WindowsAsrPlugin : IAsrPlugin
+public sealed class WindowsAsrPlugin : IAsrPlugin, IAsrInputControl
 {
     private readonly AsrOptions _options;
     private readonly object _sync = new();
@@ -15,15 +15,31 @@ public sealed class WindowsAsrPlugin : IAsrPlugin
     private SpeechRecognitionEngine? _engine;
     private PcmBufferedReadStream? _audioStream;
     private bool _recognitionStarted;
+    private bool _inputEnabled;
     private bool _disposed;
 
     public WindowsAsrPlugin(AsrOptions options)
     {
         _options = options;
+        _inputEnabled = options.StartsInputEnabled;
     }
 
     public string Id => "windows";
     public event EventHandler<AsrResult>? ResultProduced;
+
+    public bool InputEnabled
+    {
+        get { lock (_sync) return _inputEnabled; }
+    }
+
+    public void SetInputEnabled(bool enabled)
+    {
+        lock (_sync)
+        {
+            _inputEnabled = enabled;
+            if (!enabled) _audioStream?.Clear();
+        }
+    }
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
@@ -137,7 +153,7 @@ public sealed class WindowsAsrPlugin : IAsrPlugin
     {
         lock (_sync)
         {
-            _audioStream?.Write(e.Buffer, 0, e.BytesRecorded);
+            if (_inputEnabled) _audioStream?.Write(e.Buffer, 0, e.BytesRecorded);
         }
     }
 
@@ -155,6 +171,10 @@ public sealed class WindowsAsrPlugin : IAsrPlugin
 
     private void EngineSpeechRecognized(object? sender, SpeechRecognizedEventArgs e)
     {
+        lock (_sync)
+        {
+            if (!_inputEnabled) return;
+        }
         var text = e.Result?.Text?.Trim();
         if (!string.IsNullOrWhiteSpace(text))
         {
@@ -256,6 +276,11 @@ public sealed class WindowsAsrPlugin : IAsrPlugin
         {
             lock (_sync) { _completed = true; }
             _dataSignal.Set();
+        }
+
+        public void Clear()
+        {
+            lock (_sync) { _queue.Clear(); }
         }
 
         protected override void Dispose(bool disposing)

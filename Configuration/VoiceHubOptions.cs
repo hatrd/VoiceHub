@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace VoiceHub.Configuration;
 
 public sealed class VoiceHubOptions
@@ -15,6 +17,8 @@ public sealed class VoiceHubOptions
         ManagedPrograms ??= new Dictionary<string, ManagedProgramOptions>(StringComparer.OrdinalIgnoreCase);
         Asr.Engine = string.IsNullOrWhiteSpace(Asr.Engine) ? "sherpa-onnx" : Asr.Engine.Trim().ToLowerInvariant();
         Asr.MicrophoneDeviceId = string.IsNullOrWhiteSpace(Asr.MicrophoneDeviceId) ? "default" : Asr.MicrophoneDeviceId.Trim();
+        Asr.ActivationMode = AsrActivationModes.Normalize(Asr.ActivationMode);
+        Asr.ActivationKey = string.IsNullOrWhiteSpace(Asr.ActivationKey) ? "=" : Asr.ActivationKey.Trim();
         Asr.SherpaProvider = NormalizeProvider(Asr.SherpaProvider);
         Asr.SherpaDecodingMethod = Asr.SherpaDecodingMethod == "modified_beam_search"
             ? "modified_beam_search"
@@ -78,12 +82,33 @@ public sealed class AsrOptions
 {
     public string Engine { get; set; } = "sherpa-onnx";
     public string MicrophoneDeviceId { get; set; } = "default";
+    public string ActivationMode { get; set; } = AsrActivationModes.Hold;
+    public string ActivationKey { get; set; } = "=";
     public string VoskModelPath { get; set; } = string.Empty;
     public string SherpaModelPath { get; set; } = string.Empty;
     public string SherpaProvider { get; set; } = "cpu";
     public int SherpaNumThreads { get; set; } = 2;
     public string SherpaDecodingMethod { get; set; } = "greedy_search";
     public int BufferMilliseconds { get; set; } = 80;
+
+    [JsonIgnore]
+    public bool StartsInputEnabled => AsrActivationModes.IsAlways(ActivationMode);
+}
+
+public static class AsrActivationModes
+{
+    public const string Hold = "hold";
+    public const string Toggle = "toggle";
+    public const string Always = "always";
+
+    public static string Normalize(string? mode) => (mode ?? string.Empty).Trim().ToLowerInvariant() switch
+    {
+        Hold => Hold,
+        Toggle => Toggle,
+        _ => Hold,
+    };
+
+    public static bool IsAlways(string? mode) => string.Equals(Normalize(mode), Always, StringComparison.OrdinalIgnoreCase);
 }
 
 public sealed class OutputOptions

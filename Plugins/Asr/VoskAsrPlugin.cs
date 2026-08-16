@@ -6,7 +6,7 @@ using VoiceHub.Core;
 
 namespace VoiceHub.Plugins.Asr;
 
-public sealed class VoskAsrPlugin : IAsrPlugin
+public sealed class VoskAsrPlugin : IAsrPlugin, IAsrInputControl
 {
     private readonly AsrOptions _options;
     private readonly object _sync = new();
@@ -14,15 +14,27 @@ public sealed class VoskAsrPlugin : IAsrPlugin
     private VoskRecognizer? _recognizer;
     private WaveInEvent? _waveIn;
     private string _loadedModelPath = string.Empty;
+    private bool _inputEnabled;
     private bool _disposed;
 
     public VoskAsrPlugin(AsrOptions options)
     {
         _options = options;
+        _inputEnabled = options.StartsInputEnabled;
     }
 
     public string Id => "vosk";
     public event EventHandler<AsrResult>? ResultProduced;
+
+    public bool InputEnabled
+    {
+        get { lock (_sync) return _inputEnabled; }
+    }
+
+    public void SetInputEnabled(bool enabled)
+    {
+        lock (_sync) { _inputEnabled = enabled; }
+    }
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
@@ -102,7 +114,7 @@ public sealed class VoskAsrPlugin : IAsrPlugin
     {
         lock (_sync)
         {
-            if (_recognizer is null) return;
+            if (!_inputEnabled || _recognizer is null) return;
             try
             {
                 if (_recognizer.AcceptWaveform(e.Buffer, e.BytesRecorded))
@@ -133,6 +145,10 @@ public sealed class VoskAsrPlugin : IAsrPlugin
     {
         try
         {
+            lock (_sync)
+            {
+                if (!_inputEnabled) return;
+            }
             var text = JObject.Parse(json)["text"]?.ToString()?.Trim();
             if (!string.IsNullOrWhiteSpace(text))
             {

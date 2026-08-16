@@ -47,7 +47,8 @@ public sealed class VoiceHubRuntime : IAsyncDisposable
                 _asr,
                 outputs,
                 options.Scheduler,
-                options.Outputs.EchoLive.WaitForBiliVoicePlaying);
+                options.Outputs.EchoLive.WaitForBiliVoicePlaying,
+                options.Asr.StartsInputEnabled);
             _scheduler.JobChanged += SchedulerJobChanged;
 
             using var startup = CancellationTokenSource.CreateLinkedTokenSource(
@@ -98,6 +99,27 @@ public sealed class VoiceHubRuntime : IAsyncDisposable
 
     public Task<bool> StartProgramAsync(string id, CancellationToken cancellationToken = default) =>
         _managedPrograms?.StartAsync(id, cancellationToken) ?? Task.FromResult(false);
+
+    public bool SetAsrInputEnabled(bool enabled)
+    {
+        var scheduler = _scheduler;
+        if (scheduler is null) return false;
+
+        if (!enabled && _asr is IAsrInputControl disableControl)
+        {
+            // Let the ASR flush the utterance captured before release while the scheduler is still open.
+            disableControl.SetInputEnabled(false);
+        }
+
+        scheduler.SetAsrInputEnabled(enabled);
+        if (enabled && _asr is IAsrInputControl enableControl)
+        {
+            enableControl.SetInputEnabled(true);
+        }
+        return true;
+    }
+
+    public bool IsAsrInputEnabled => _scheduler?.AsrInputEnabled ?? false;
 
     public async ValueTask DisposeAsync()
     {

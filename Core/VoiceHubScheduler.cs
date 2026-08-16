@@ -14,6 +14,7 @@ public sealed class VoiceHubScheduler : IAsyncDisposable
     private readonly Dictionary<string, string> _externalToJob = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, List<OutputStatusUpdate>> _unmatchedStatuses = new(StringComparer.OrdinalIgnoreCase);
     private readonly CancellationTokenSource _lifetime = new();
+    private bool _asrInputEnabled;
     private bool _started;
     private bool _disposed;
 
@@ -21,16 +22,22 @@ public sealed class VoiceHubScheduler : IAsyncDisposable
         IAsrPlugin asr,
         IEnumerable<IOutputPlugin> outputs,
         SchedulerOptions options,
-        bool waitForBiliVoicePlaying)
+        bool waitForBiliVoicePlaying,
+        bool asrInputEnabled = true)
     {
         _asr = asr;
         _outputs = outputs.ToDictionary(x => x.Id, StringComparer.OrdinalIgnoreCase);
         _options = options;
         _waitForBiliVoicePlaying = waitForBiliVoicePlaying;
+        _asrInputEnabled = asrInputEnabled;
         _dispatchSlots = new SemaphoreSlim(Math.Clamp(options.MaxConcurrentDispatches, 1, 8));
     }
 
     public event EventHandler<JobSnapshot>? JobChanged;
+
+    public bool AsrInputEnabled => Volatile.Read(ref _asrInputEnabled);
+
+    public void SetAsrInputEnabled(bool enabled) => Volatile.Write(ref _asrInputEnabled, enabled);
 
     public IReadOnlyList<JobSnapshot> GetSnapshots()
     {
@@ -93,6 +100,7 @@ public sealed class VoiceHubScheduler : IAsyncDisposable
 
     private void AsrResultProduced(object? sender, AsrResult result)
     {
+        if (!Volatile.Read(ref _asrInputEnabled)) return;
         if (result.Kind != AsrResultKind.Final || string.IsNullOrWhiteSpace(result.Text)) return;
         _ = DispatchAsync(result);
     }

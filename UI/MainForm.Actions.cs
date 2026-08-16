@@ -50,12 +50,29 @@ public sealed partial class MainForm
         try
         {
             await _runtime.StartAsync(_options);
+            _runtime.SetAsrInputEnabled(_asrInputEnabled);
         }
         catch (Exception ex)
         {
             RuntimeLog.Error("VoiceHub runtime could not start.", ex);
             MessageBox.Show(this, $"运行管线启动失败：\n{ex.Message}", "VoiceHub", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
+    }
+
+    private void StartAsrHotkeyHook()
+    {
+        try
+        {
+            _keyboardHook.Start();
+            _asrHotkeyAvailable = true;
+            RuntimeLog.Info("Global ASR hotkey listener started.");
+        }
+        catch (Exception ex)
+        {
+            _asrHotkeyAvailable = false;
+            RuntimeLog.Error("Global ASR hotkey listener could not start.", ex);
+        }
+        UpdateAsrActivationUi();
     }
 
     private async Task ToggleRuntimeAsync()
@@ -97,6 +114,8 @@ public sealed partial class MainForm
         _overviewStateValue.ForeColor = color;
         _runtimeButton.Text = state == VoiceHubRuntimeState.Running ? "停止" : "启动";
         _runtimeButton.Enabled = state is VoiceHubRuntimeState.Running or VoiceHubRuntimeState.Stopped or VoiceHubRuntimeState.Faulted;
+        if (state == VoiceHubRuntimeState.Running) _runtime.SetAsrInputEnabled(_asrInputEnabled);
+        UpdateAsrActivationUi();
     }
 
     private void RuntimeJobChanged(object? sender, JobSnapshot snapshot) =>
@@ -400,6 +419,7 @@ public sealed partial class MainForm
         _saveButton.Enabled = !busy;
         _applyButton.Enabled = !busy;
         _runtimeButton.Enabled = !busy;
+        _asrActivationKeyText.Enabled = !busy;
         UseWaitCursor = busy;
     }
 

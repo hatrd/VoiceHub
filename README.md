@@ -60,6 +60,12 @@ The source checkout does not include model files or native runtime assets.
 The built-in ASR implementations use the same 16 kHz microphone pipeline as
 Ucantalk. `sherpaProvider` accepts `cpu`, `cuda`, or `dml`.
 
+`asr.activationMode` controls the global recognition hotkey: `hold` recognizes
+only while the key is held, `toggle` switches recognition on each press, and
+`always` keeps recognition enabled. `asr.activationKey` accepts any Windows key
+name and defaults to `=`; it can also be captured directly in the "语音识别"
+tab. The default mode is `hold`.
+
 The Echo-Live `username` may be empty. It controls only the speaker name shown
 with subtitles; VoiceHub keeps a stable WebSocket client identity separately.
 

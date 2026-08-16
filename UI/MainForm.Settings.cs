@@ -1,3 +1,4 @@
+using System.Drawing;
 using VoiceHub.Configuration;
 using VoiceHub.Core;
 using VoiceHub.Plugins.Asr;
@@ -14,6 +15,11 @@ public sealed partial class MainForm
         _refreshMicrophonesButton.Click += (_, _) => RefreshMicrophones(SelectedMicrophoneId());
         _testMicrophoneButton.Click += (_, _) => ToggleMicrophoneTest();
         _asrEngineCombo.SelectedValueChanged += (_, _) => UpdateAsrControlState();
+        _asrActivationModeCombo.SelectedValueChanged += (_, _) => AsrActivationModeChanged();
+        _asrActivationKeyText.Enter += (_, _) => BeginAsrHotkeyCapture();
+        _asrActivationKeyText.Leave += (_, _) => EndAsrHotkeyCapture();
+        _asrActivationKeyText.PreviewKeyDown += (_, e) => e.IsInputKey = true;
+        _asrActivationKeyText.KeyDown += AsrActivationKeyTextKeyDown;
         _biliRoomNumber.ValueChanged += (_, _) =>
         {
             if (!_loadingFields) SynchronizeBiliRoomId();
@@ -52,6 +58,9 @@ public sealed partial class MainForm
         try
         {
             SelectChoice(_asrEngineCombo, options.Asr.Engine);
+            SelectChoice(_asrActivationModeCombo, options.Asr.ActivationMode);
+            _asrInputEnabled = options.Asr.StartsInputEnabled;
+            _asrActivationKey = ParseAsrActivationKey(options.Asr.ActivationKey);
             RefreshMicrophones(options.Asr.MicrophoneDeviceId);
             _voskModelPathText.Text = options.Asr.VoskModelPath;
             _sherpaModelPathText.Text = options.Asr.SherpaModelPath;
@@ -92,6 +101,7 @@ public sealed partial class MainForm
         }
 
         UpdateAsrControlState();
+        UpdateAsrActivationUi();
         UpdateOutputControlState();
     }
 
@@ -107,6 +117,8 @@ public sealed partial class MainForm
             {
                 Engine = engine,
                 MicrophoneDeviceId = SelectedMicrophoneId(),
+                ActivationMode = SelectedAsrActivationMode(),
+                ActivationKey = AsrActivationKeyConfigName(_asrActivationKey),
                 VoskModelPath = _voskModelPathText.Text.Trim(),
                 SherpaModelPath = _sherpaModelPathText.Text.Trim(),
                 SherpaProvider = _sherpaProviderCombo.SelectedIndex switch
@@ -255,6 +267,133 @@ public sealed partial class MainForm
         _sherpaThreadsNumber.Enabled = sherpa;
         _sherpaDecodingCombo.Enabled = sherpa;
         UpdateOverviewConfigurationFromFields();
+    }
+
+    private string SelectedAsrActivationMode() =>
+        AsrActivationModes.Normalize((_asrActivationModeCombo.SelectedItem as Choice)?.Value);
+
+    private void AsrActivationModeChanged()
+    {
+        if (_loadingFields) return;
+        _asrHotkeyPressed = false;
+        SetAsrInputEnabled(AsrActivationModes.IsAlways(SelectedAsrActivationMode()));
+    }
+
+    private static Keys ParseAsrActivationKey(string? value)
+    {
+        if (string.Equals(value?.Trim(), "=", StringComparison.Ordinal)) return Keys.Oemplus;
+        if (Enum.TryParse<Keys>(value, true, out var parsed))
+        {
+            var key = parsed & Keys.KeyCode;
+            if (key != Keys.None) return key;
+        }
+        return Keys.Oemplus;
+    }
+
+    private static string AsrActivationKeyDisplayName(Keys key)
+    {
+        if ((key & Keys.KeyCode) == Keys.Oemplus) return "=";
+        try
+        {
+            return new KeysConverter().ConvertToString(key) ?? key.ToString();
+        }
+        catch { return key.ToString(); }
+    }
+
+    private static string AsrActivationKeyConfigName(Keys key) =>
+        (key & Keys.KeyCode) == Keys.Oemplus ? "=" : key.ToString();
+
+    private void BeginAsrHotkeyCapture()
+    {
+        _capturingAsrHotkey = true;
+        _asrHotkeyPressed = false;
+        if (SelectedAsrActivationMode() == AsrActivationModes.Hold)
+        {
+            SetAsrInputEnabled(false);
+        }
+        _asrActivationKeyText.BackColor = Color.FromArgb(232, 237, 233);
+        _asrActivationKeyText.SelectAll();
+    }
+
+    private void EndAsrHotkeyCapture()
+    {
+        _capturingAsrHotkey = false;
+        UpdateAsrActivationUi();
+    }
+
+    private void AsrActivationKeyTextKeyDown(object? sender, KeyEventArgs e)
+    {
+        e.Handled = true;
+        e.SuppressKeyPress = true;
+
+        var key = e.KeyCode & Keys.KeyCode;
+        if (key == Keys.None) return;
+        _asrActivationKey = key;
+        _asrHotkeyPressed = false;
+        RuntimeLog.Info($"ASR activation hotkey changed: {_asrActivationKey}");
+        UpdateAsrActivationUi();
+        BeginInvoke(() => _asrActivationModeCombo.Focus());
+    }
+
+    private void GlobalKeyboardKeyStateChanged(object? sender, GlobalKeyStateChangedEventArgs e) =>
+        RunOnUi(() => HandleGlobalKeyboardKeyStateChanged(e));
+
+    private void HandleGlobalKeyboardKeyStateChanged(GlobalKeyStateChangedEventArgs e)
+    {
+        if (_capturingAsrHotkey || e.VirtualKey != ((int)_asrActivationKey & (int)Keys.KeyCode)) return;
+
+        var mode = SelectedAsrActivationMode();
+        if (mode == AsrActivationModes.Always) return;
+        if (e.IsPressed)
+        {
+            if (_asrHotkeyPressed) return;
+            _asrHotkeyPressed = true;
+            if (mode == AsrActivationModes.Hold)
+            {
+                SetAsrInputEnabled(true);
+            }
+            else if (mode == AsrActivationModes.Toggle)
+            {
+                SetAsrInputEnabled(!_asrInputEnabled);
+            }
+        }
+        else
+        {
+            if (!_asrHotkeyPressed) return;
+            _asrHotkeyPressed = false;
+            if (mode == AsrActivationModes.Hold) SetAsrInputEnabled(false);
+        }
+    }
+
+    private void SetAsrInputEnabled(bool enabled)
+    {
+        _asrInputEnabled = enabled;
+        if (_runtime.State == VoiceHubRuntimeState.Running)
+        {
+            _runtime.SetAsrInputEnabled(enabled);
+        }
+        UpdateAsrActivationUi();
+    }
+
+    private void UpdateAsrActivationUi()
+    {
+        var mode = SelectedAsrActivationMode();
+        var keyName = AsrActivationKeyDisplayName(_asrActivationKey);
+        _asrActivationKeyText.Text = keyName;
+        _asrActivationKeyText.BackColor = _capturingAsrHotkey
+            ? Color.FromArgb(232, 237, 233)
+            : UiColors.Surface;
+        _asrActivationKeyText.AccessibleName = $"识别热键 {keyName}";
+
+        var (status, color) = mode switch
+        {
+            AsrActivationModes.Always => ("一直生效", UiColors.Accent),
+            _ when !_asrHotkeyAvailable => ("全局热键不可用", UiColors.Error),
+            _ when _asrInputEnabled => ($"识别中 · {keyName}", UiColors.Accent),
+            _ => ($"等待热键 · {keyName}", UiColors.Muted),
+        };
+        _asrActivationStatusLabel.Text = status;
+        _asrActivationStatusLabel.ForeColor = color;
     }
 
     private void UpdateOutputControlState()

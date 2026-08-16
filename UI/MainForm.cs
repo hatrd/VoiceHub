@@ -10,11 +10,17 @@ public sealed partial class MainForm : Form
     private readonly VoiceHubConfigurationStore _store;
     private readonly VoiceHubRuntime _runtime;
     private readonly System.Windows.Forms.Timer _statusTimer = new() { Interval = 1000 };
+    private readonly GlobalKeyboardHook _keyboardHook = new();
     private readonly Dictionary<string, DataGridViewRow> _jobRows = new(StringComparer.OrdinalIgnoreCase);
     private VoiceHubOptions _options = new();
     private WaveInEvent? _microphoneTest;
     private bool _initialized;
     private bool _loadingFields;
+    private bool _asrInputEnabled = true;
+    private bool _asrHotkeyPressed;
+    private bool _capturingAsrHotkey;
+    private bool _asrHotkeyAvailable;
+    private Keys _asrActivationKey = Keys.Oemplus;
     private bool _closing;
 
     private readonly Label _runtimeStateLabel = new();
@@ -29,6 +35,9 @@ public sealed partial class MainForm : Form
 
     private readonly ComboBox _asrEngineCombo = new();
     private readonly ComboBox _microphoneCombo = new();
+    private readonly ComboBox _asrActivationModeCombo = new();
+    private readonly TextBox _asrActivationKeyText = new();
+    private readonly Label _asrActivationStatusLabel = new();
     private readonly Button _refreshMicrophonesButton = new();
     private readonly Button _testMicrophoneButton = new();
     private readonly ProgressBar _microphoneLevel = new();
@@ -81,6 +90,7 @@ public sealed partial class MainForm : Form
 
         _runtime.StateChanged += RuntimeStateChanged;
         _runtime.JobChanged += RuntimeJobChanged;
+        _keyboardHook.KeyStateChanged += GlobalKeyboardKeyStateChanged;
         RuntimeLog.EntryWritten += RuntimeLogEntryWritten;
         _statusTimer.Tick += StatusTimerTick;
 
@@ -93,6 +103,7 @@ public sealed partial class MainForm : Form
         if (_initialized) return;
         _initialized = true;
         await LoadConfigurationAsync();
+        StartAsrHotkeyHook();
         await StartRuntimeAsync();
         _statusTimer.Start();
     }
@@ -105,6 +116,8 @@ public sealed partial class MainForm : Form
         Enabled = false;
         _statusTimer.Stop();
         StopMicrophoneTest();
+        _keyboardHook.KeyStateChanged -= GlobalKeyboardKeyStateChanged;
+        _keyboardHook.Dispose();
         RuntimeLog.EntryWritten -= RuntimeLogEntryWritten;
         _runtime.StateChanged -= RuntimeStateChanged;
         _runtime.JobChanged -= RuntimeJobChanged;

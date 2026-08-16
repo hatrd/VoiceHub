@@ -52,6 +52,12 @@ public interface IAsrPlugin : IAsyncDisposable
     Task StopAsync(CancellationToken cancellationToken);
 }
 
+public interface IAsrInputControl
+{
+    bool InputEnabled { get; }
+    void SetInputEnabled(bool enabled);
+}
+
 public interface IOutputPlugin : IAsyncDisposable
 {
     string Id { get; }

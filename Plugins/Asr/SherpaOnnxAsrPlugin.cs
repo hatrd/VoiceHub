@@ -5,7 +5,7 @@ using VoiceHub.Core;
 
 namespace VoiceHub.Plugins.Asr;
 
-public sealed class SherpaOnnxAsrPlugin : IAsrPlugin
+public sealed class SherpaOnnxAsrPlugin : IAsrPlugin, IAsrInputControl
 {
     private static readonly string[] BundledRoots =
     {
@@ -23,15 +23,47 @@ public sealed class SherpaOnnxAsrPlugin : IAsrPlugin
     private int _loadedThreads;
     private string _loadedDecoding = string.Empty;
     private string _lastText = string.Empty;
+    private bool _inputEnabled;
+    private bool _flushingRelease;
     private bool _disposed;
 
     public SherpaOnnxAsrPlugin(AsrOptions options)
     {
         _options = options;
+        _inputEnabled = options.StartsInputEnabled;
     }
 
     public string Id => "sherpa-onnx";
     public event EventHandler<AsrResult>? ResultProduced;
+
+    public bool InputEnabled
+    {
+        get { lock (_sync) return _inputEnabled; }
+    }
+
+    public void SetInputEnabled(bool enabled)
+    {
+        lock (_sync)
+        {
+            if (_inputEnabled == enabled) return;
+
+            if (!enabled)
+            {
+                // Stop accepting new real audio, then drain the online stream with synthetic silence.
+                _inputEnabled = false;
+                _flushingRelease = true;
+                try { FlushReleasedInput(); }
+                finally { _flushingRelease = false; }
+                return;
+            }
+
+            _inputEnabled = enabled;
+            if (_recognizer is not null && _stream is not null)
+            {
+                ResetInputStream();
+            }
+        }
+    }
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
@@ -108,7 +140,7 @@ public sealed class SherpaOnnxAsrPlugin : IAsrPlugin
     {
         lock (_sync)
         {
-            if (_recognizer is null || _stream is null) return;
+            if (!_inputEnabled || _recognizer is null || _stream is null) return;
             try
             {
                 var sampleCount = e.BytesRecorded / 2;
@@ -120,17 +152,7 @@ public sealed class SherpaOnnxAsrPlugin : IAsrPlugin
                     samples[i] = value / 32768.0f;
                 }
 
-                _stream.AcceptWaveform(16000, samples);
-                while (_recognizer.IsReady(_stream)) _recognizer.Decode(_stream);
-
-                var text = _recognizer.GetResult(_stream).Text?.Trim();
-                if (!string.IsNullOrWhiteSpace(text)) _lastText = text;
-                if (_recognizer.IsEndpoint(_stream))
-                {
-                    EmitFinalIfAny();
-                    _recognizer.Reset(_stream);
-                    _lastText = string.Empty;
-                }
+                ProcessSamples(samples);
             }
             catch (Exception ex)
             {
@@ -152,8 +174,54 @@ public sealed class SherpaOnnxAsrPlugin : IAsrPlugin
 
     private void EmitFinalIfAny()
     {
+        if (!_inputEnabled && !_flushingRelease) return;
         if (string.IsNullOrWhiteSpace(_lastText)) return;
-        ResultProduced?.Invoke(this, new AsrResult(_lastText, Id, AsrResultKind.Final, DateTimeOffset.UtcNow));
+        var text = _lastText;
+        _lastText = string.Empty;
+        ResultProduced?.Invoke(this, new AsrResult(text, Id, AsrResultKind.Final, DateTimeOffset.UtcNow));
+    }
+
+    private void FlushReleasedInput()
+    {
+        if (_recognizer is null || _stream is null)
+        {
+            _lastText = string.Empty;
+            return;
+        }
+
+        // Endpoint detection needs trailing silence. Feed it faster than real time so release stays responsive.
+        var silence = new float[1600]; // 100 ms at 16 kHz
+        var endpointReached = false;
+        for (var index = 0; index < 20; index++)
+        {
+            endpointReached = ProcessSamples(silence);
+            if (endpointReached) break;
+        }
+
+        if (!endpointReached) EmitFinalIfAny();
+        ResetInputStream();
+    }
+
+    private bool ProcessSamples(float[] samples)
+    {
+        if (_recognizer is null || _stream is null) return false;
+
+        _stream.AcceptWaveform(16000, samples);
+        while (_recognizer.IsReady(_stream)) _recognizer.Decode(_stream);
+
+        var text = _recognizer.GetResult(_stream).Text?.Trim();
+        if (!string.IsNullOrWhiteSpace(text)) _lastText = text;
+        if (!_recognizer.IsEndpoint(_stream)) return false;
+
+        EmitFinalIfAny();
+        ResetInputStream();
+        return true;
+    }
+
+    private void ResetInputStream()
+    {
+        if (_recognizer is not null && _stream is not null) _recognizer.Reset(_stream);
+        _lastText = string.Empty;
     }
 
     private void EnsureRecognizer(string modelPath)
@@ -197,8 +265,8 @@ public sealed class SherpaOnnxAsrPlugin : IAsrPlugin
         config.DecodingMethod = decoding;
         config.MaxActivePaths = 4;
         config.EnableEndpoint = 1;
-        config.Rule1MinTrailingSilence = 1.8F;
-        config.Rule2MinTrailingSilence = 0.65F;
+        config.Rule1MinTrailingSilence = 0.8F;
+        config.Rule2MinTrailingSilence = 0.35F;
         config.Rule3MinUtteranceLength = 10.0F;
 
         _stream?.Dispose();

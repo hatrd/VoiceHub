@@ -54,6 +54,10 @@ dotnet publish -c Release -r win-x64 --self-contained false -o .\artifacts\win-x
 - Vosk：将模型目录填入 `asr.voskModelPath`，并把 `asr.engine` 设为 `vosk`。
 - Windows：把 `asr.engine` 设为 `windows`，使用系统语音识别能力。
 
+`asr.activationMode` 控制全局识别热键：`hold` 为长按生效，`toggle` 为按键切换，
+`always` 为一直生效。`asr.activationKey` 保存按键名称，默认是 `=`，也可在
+“语音识别”页直接录入任意按键。缺省模式为 `hold`，缺少这些字段的旧配置也会采用此默认值。
+
 模型通常较大，建议放在本机的 `models/` 目录；不要把模型、`.onnx`、`.ckpt` 或 `.pth` 文件提交到 Git。
 
 Windows 从浏览器下载的 ZIP 可能带有互联网区域标记。建议在解压前右键 ZIP → 属性 → “解除锁定”，或执行 `Unblock-File <zip路径>`。如果已经解压且 EXE/DLL 被阻止，可以对明确的工具目录执行：

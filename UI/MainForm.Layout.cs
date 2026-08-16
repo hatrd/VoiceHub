@@ -1,4 +1,5 @@
 using System.Drawing;
+using VoiceHub.Configuration;
 
 namespace VoiceHub.UI;
 
@@ -192,6 +193,19 @@ public sealed partial class MainForm
         _asrEngineCombo.Items.Add(new Choice("Vosk", "vosk"));
         _asrEngineCombo.Items.Add(new Choice("Sherpa-ONNX", "sherpa-onnx"));
 
+        PrepareCombo(_asrActivationModeCombo);
+        _asrActivationModeCombo.DisplayMember = "Text";
+        _asrActivationModeCombo.ValueMember = "Value";
+        _asrActivationModeCombo.Items.Add(new Choice("长按生效", AsrActivationModes.Hold));
+        _asrActivationModeCombo.Items.Add(new Choice("按键切换", AsrActivationModes.Toggle));
+        _asrActivationModeCombo.Items.Add(new Choice("一直生效", AsrActivationModes.Always));
+        PrepareTextBox(_asrActivationKeyText);
+        _asrActivationKeyText.ReadOnly = true;
+        _asrActivationKeyText.ShortcutsEnabled = false;
+        _asrActivationKeyText.TextAlign = HorizontalAlignment.Center;
+        _asrActivationKeyText.Cursor = Cursors.Hand;
+        PrepareResultLabel(_asrActivationStatusLabel);
+
         PrepareCombo(_microphoneCombo);
         StyleSecondaryButton(_refreshMicrophonesButton, 84);
         _refreshMicrophonesButton.Text = "刷新";
@@ -213,6 +227,9 @@ public sealed partial class MainForm
         AddField(basics, "识别引擎", _asrEngineCombo);
         AddField(basics, "麦克风输入", CreateInline(_microphoneCombo, _refreshMicrophonesButton));
         AddField(basics, "输入电平", CreateInline(_microphoneLevel, _testMicrophoneButton));
+        AddField(basics, "识别触发", _asrActivationModeCombo);
+        AddField(basics, "识别热键", _asrActivationKeyText);
+        AddField(basics, "识别状态", _asrActivationStatusLabel);
 
         var models = CreateFieldTable();
         AddField(models, "Vosk 模型目录", CreatePathField(_voskModelPathText, () => BrowseForFolder(_voskModelPathText)));
