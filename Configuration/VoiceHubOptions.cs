@@ -25,6 +25,12 @@ public sealed class VoiceHubOptions
             : "greedy_search";
         Asr.SherpaNumThreads = Math.Clamp(Asr.SherpaNumThreads, 1, 16);
         Asr.BufferMilliseconds = Math.Clamp(Asr.BufferMilliseconds, 40, 500);
+        Asr.SherpaHotwordScore = Math.Clamp(Asr.SherpaHotwordScore, 0.1m, 10m);
+        Asr.SherpaHotwords = (Asr.SherpaHotwords ?? [])
+            .Where(word => !string.IsNullOrWhiteSpace(word))
+            .Select(word => word.Trim()).Distinct(StringComparer.Ordinal).ToArray();
+        Asr.SampleDirectory = string.IsNullOrWhiteSpace(Asr.SampleDirectory)
+            ? AsrOptions.DefaultSampleDirectory : Asr.SampleDirectory.Trim();
 
         Outputs.BiliVoice ??= new BiliVoiceOptions();
         Outputs.EchoLive ??= new EchoLiveOptions();
@@ -89,6 +95,12 @@ public sealed class AsrOptions
     public string SherpaProvider { get; set; } = "cpu";
     public int SherpaNumThreads { get; set; } = 2;
     public string SherpaDecodingMethod { get; set; } = "greedy_search";
+    public string[] SherpaHotwords { get; set; } = [];
+    public decimal SherpaHotwordScore { get; set; } = 1.5m;
+    public bool SaveSherpaSamples { get; set; }
+    public string SampleDirectory { get; set; } = DefaultSampleDirectory;
+    public static string DefaultSampleDirectory => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VoiceHub", "Sessions");
     public int BufferMilliseconds { get; set; } = 80;
 
     [JsonIgnore]

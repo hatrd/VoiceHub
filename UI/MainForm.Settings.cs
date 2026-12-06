@@ -71,6 +71,10 @@ public sealed partial class MainForm
                 _ => 0,
             };
             _sherpaThreadsNumber.Value = Clamp(options.Asr.SherpaNumThreads, _sherpaThreadsNumber);
+            _sherpaHotwordsText.Lines = options.Asr.SherpaHotwords;
+            _hotwordScoreNumber.Value = options.Asr.SherpaHotwordScore;
+            _saveSamplesCheck.Checked = options.Asr.SaveSherpaSamples;
+            _sampleDirectoryText.Text = options.Asr.SampleDirectory;
             _sherpaDecodingCombo.SelectedIndex = options.Asr.SherpaDecodingMethod == "modified_beam_search" ? 1 : 0;
             _bufferMillisecondsNumber.Value = Clamp(options.Asr.BufferMilliseconds, _bufferMillisecondsNumber);
 
@@ -128,6 +132,10 @@ public sealed partial class MainForm
                     _ => "cpu",
                 },
                 SherpaNumThreads = Decimal.ToInt32(_sherpaThreadsNumber.Value),
+                SherpaHotwords = _sherpaHotwordsText.Lines,
+                SherpaHotwordScore = _hotwordScoreNumber.Value,
+                SaveSherpaSamples = _saveSamplesCheck.Checked,
+                SampleDirectory = _sampleDirectoryText.Text,
                 SherpaDecodingMethod = _sherpaDecodingCombo.SelectedIndex == 1
                     ? "modified_beam_search"
                     : "greedy_search",
@@ -266,6 +274,10 @@ public sealed partial class MainForm
         _sherpaProviderCombo.Enabled = sherpa;
         _sherpaThreadsNumber.Enabled = sherpa;
         _sherpaDecodingCombo.Enabled = sherpa;
+        _sherpaHotwordsText.Enabled = sherpa;
+        _hotwordScoreNumber.Enabled = sherpa;
+        _saveSamplesCheck.Enabled = sherpa;
+        _sampleDirectoryText.Parent!.Enabled = sherpa;
         UpdateOverviewConfigurationFromFields();
     }
 
@@ -476,11 +488,11 @@ public sealed partial class MainForm
             ?? $"设备 {id}";
     }
 
-    private void BrowseForFolder(TextBox target)
+    private void BrowseForFolder(TextBox target, string description = "选择模型目录")
     {
         using var dialog = new FolderBrowserDialog
         {
-            Description = "选择模型目录",
+            Description = description,
             UseDescriptionForTitle = true,
             ShowNewFolderButton = false,
             InitialDirectory = Directory.Exists(target.Text) ? target.Text : AppContext.BaseDirectory,

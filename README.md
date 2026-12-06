@@ -82,6 +82,26 @@ WS   ws://127.0.0.1:5176/ws/danmaku?room_id=<your-live-room-number>
 The BiliVoice launcher can move to another port when `5176` is occupied, so
 keep both URLs configurable.
 
+### Sherpa hotwords and session review
+
+In **语音识别**, enter one Chinese term per line and apply the settings. Sherpa
+Transducer models use modified beam search when a term can be represented by
+the model's character tokens. The log lists unsupported terms. Adjust the
+hotword score to change the decoding bias. Clearing the list restores the
+selected decoding method.
+
+Enable **保存识别期间的麦克风原声和逐段文本** to archive Sherpa input under
+`%LOCALAPPDATA%\VoiceHub\Sessions` or the selected directory. Each pipeline
+start creates a session. Use **开始下一场** for another broadcast in the same
+process. An active key press finishes in its original session.
+
+Each numbered WAV contains 16 kHz mono microphone audio. Its matching JSON
+records the activation number, capture time, duration, segment boundary and
+recognized text, including empty results. Fill in `correctedText` after
+listening to the WAV. Segments from one key press share an activation number.
+The WAV excludes synthetic silence used to flush the decoder. Each session's
+`session.json` records the model, decoder and accepted hotwords.
+
 ## Managed programs
 
 `managedPrograms` is a generic local process launcher. Each entry supports:

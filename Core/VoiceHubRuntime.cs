@@ -121,6 +121,9 @@ public sealed class VoiceHubRuntime : IAsyncDisposable
 
     public bool IsAsrInputEnabled => _scheduler?.AsrInputEnabled ?? false;
 
+    public bool StartNewSampleSession() =>
+        _asr is IAsrSampleSessionControl control && control.StartNewSampleSession();
+
     public async ValueTask DisposeAsync()
     {
         if (_disposed) return;

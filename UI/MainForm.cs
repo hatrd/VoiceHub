@@ -46,6 +46,10 @@ public sealed partial class MainForm : Form
     private readonly ComboBox _sherpaProviderCombo = new();
     private readonly NumericUpDown _sherpaThreadsNumber = new();
     private readonly ComboBox _sherpaDecodingCombo = new();
+    private readonly TextBox _sherpaHotwordsText = new();
+    private readonly NumericUpDown _hotwordScoreNumber = new();
+    private readonly CheckBox _saveSamplesCheck = new();
+    private readonly TextBox _sampleDirectoryText = new();
     private readonly NumericUpDown _bufferMillisecondsNumber = new();
 
     private readonly CheckBox _biliEnabledCheck = new();

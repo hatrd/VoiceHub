@@ -58,6 +58,11 @@ public interface IAsrInputControl
     void SetInputEnabled(bool enabled);
 }
 
+public interface IAsrSampleSessionControl
+{
+    bool StartNewSampleSession();
+}
+
 public interface IOutputPlugin : IAsyncDisposable
 {
     string Id { get; }

@@ -237,11 +237,40 @@ public sealed partial class MainForm
         AddField(models, "Sherpa 推理设备", _sherpaProviderCombo);
         AddField(models, "Sherpa 线程数", _sherpaThreadsNumber);
         AddField(models, "Sherpa 解码方式", _sherpaDecodingCombo);
+        PrepareTextBox(_sherpaHotwordsText);
+        _sherpaHotwordsText.Multiline = true;
+        _sherpaHotwordsText.ScrollBars = ScrollBars.Vertical;
+        _sherpaHotwordsText.PlaceholderText = "每行一个中文词。有效热词自动启用 Modified beam search。";
+        AddField(models, "中文热词（Transducer）", _sherpaHotwordsText);
+        models.RowStyles[models.RowCount - 1].Height = 92;
+        _hotwordScoreNumber.DecimalPlaces = 1;
+        _hotwordScoreNumber.Minimum = 0.1m;
+        _hotwordScoreNumber.Maximum = 10m;
+        _hotwordScoreNumber.Increment = 0.1m;
+        AddField(models, "热词权重", _hotwordScoreNumber);
         AddField(models, "音频缓冲 (ms)", _bufferMillisecondsNumber);
 
+        var samples = CreateFieldTable();
+        _saveSamplesCheck.Text = "保存识别期间的麦克风原声和逐段文本";
+        _saveSamplesCheck.AutoSize = true;
+        AddField(samples, "Sherpa 直播复盘", _saveSamplesCheck);
+        PrepareTextBox(_sampleDirectoryText);
+        AddField(samples, "每场录音的保存目录", CreatePathField(_sampleDirectoryText, () => BrowseForFolder(_sampleDirectoryText, "选择复盘目录")));
+        var newSession = new Button { Text = "开始下一场" };
+        var sessionStatus = new Label();
+        PrepareResultLabel(sessionStatus);
+        StyleSecondaryButton(newSession, 110);
+        newSession.Click += (_, _) =>
+        {
+            sessionStatus.Text = _runtime.StartNewSampleSession()
+                ? "已新建复盘场次。正在识别的这一轮归入上一场。"
+                : "请先启用 Sherpa 直播复盘并应用设置。目录创建失败时可查看运行日志。";
+        };
+        AddField(samples, "连续开播", CreateInline(sessionStatus, newSession));
         return CreateScrollPage(
             CreateSection("输入与识别", basics),
-            CreateSection("本地模型", models));
+            CreateSection("本地模型", models),
+            CreateSection("直播复盘", samples));
     }
 
     private Control BuildOutputsPage()

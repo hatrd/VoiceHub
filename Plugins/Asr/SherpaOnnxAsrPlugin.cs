@@ -1,11 +1,12 @@
 using NAudio.Wave;
+using System.Text;
 using SherpaOnnx;
 using VoiceHub.Configuration;
 using VoiceHub.Core;
 
 namespace VoiceHub.Plugins.Asr;
 
-public sealed class SherpaOnnxAsrPlugin : IAsrPlugin, IAsrInputControl
+public sealed class SherpaOnnxAsrPlugin : IAsrPlugin, IAsrInputControl, IAsrSampleSessionControl
 {
     private static readonly string[] BundledRoots =
     {
@@ -22,6 +23,11 @@ public sealed class SherpaOnnxAsrPlugin : IAsrPlugin, IAsrInputControl
     private string _loadedProvider = "cpu";
     private int _loadedThreads;
     private string _loadedDecoding = string.Empty;
+    private string[] _loadedHotwords = [];
+    private decimal _loadedHotwordScore;
+    private SherpaSampleSession? _samples;
+    private SherpaSampleSession? _nextSamples;
+    private Task _previousSampleWrites = Task.CompletedTask;
     private string _lastText = string.Empty;
     private bool _inputEnabled;
     private bool _flushingRelease;
@@ -35,6 +41,28 @@ public sealed class SherpaOnnxAsrPlugin : IAsrPlugin, IAsrInputControl
 
     public string Id => "sherpa-onnx";
     public event EventHandler<AsrResult>? ResultProduced;
+
+    public bool StartNewSampleSession()
+    {
+        lock (_sync)
+        {
+            if (_samples is null) return false;
+            _nextSamples ??= SherpaSampleSession.Open(_options, _loadedModelPath, _loadedDecoding, _loadedHotwords);
+            if (_nextSamples is null) return false;
+            if (!_inputEnabled) SwitchSampleSession();
+            return true;
+        }
+    }
+
+    private void SwitchSampleSession()
+    {
+        if (_nextSamples is null) return;
+        var closing = _samples!.CloseAsync();
+        _previousSampleWrites = _previousSampleWrites.IsCompleted ? closing : Task.WhenAll(_previousSampleWrites, closing);
+        _samples = _nextSamples;
+        _nextSamples = null;
+        if (_inputEnabled) _samples.BeginActivation();
+    }
 
     public bool InputEnabled
     {
@@ -53,11 +81,12 @@ public sealed class SherpaOnnxAsrPlugin : IAsrPlugin, IAsrInputControl
                 _inputEnabled = false;
                 _flushingRelease = true;
                 try { FlushReleasedInput(); }
-                finally { _flushingRelease = false; }
+                finally { _flushingRelease = false; SwitchSampleSession(); }
                 return;
             }
 
             _inputEnabled = enabled;
+            _samples?.BeginActivation();
             if (_recognizer is not null && _stream is not null)
             {
                 ResetInputStream();
@@ -88,6 +117,8 @@ public sealed class SherpaOnnxAsrPlugin : IAsrPlugin, IAsrInputControl
             };
             _waveIn.DataAvailable += WaveInDataAvailable;
             _waveIn.RecordingStopped += WaveInRecordingStopped;
+            _samples = SherpaSampleSession.Open(_options, modelPath, _loadedDecoding, _loadedHotwords);
+            if (_inputEnabled) _samples?.BeginActivation();
             _waveIn.StartRecording();
             RuntimeLog.Info($"Sherpa-ONNX ASR started. model={modelPath}, provider={_loadedProvider}, threads={_loadedThreads}");
         }
@@ -95,20 +126,25 @@ public sealed class SherpaOnnxAsrPlugin : IAsrPlugin, IAsrInputControl
         return Task.CompletedTask;
     }
 
-    public Task StopAsync(CancellationToken cancellationToken)
+    public async Task StopAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         WaveInEvent? waveIn;
+        Task sampleWrites;
         lock (_sync)
         {
             waveIn = _waveIn;
             _waveIn = null;
             if (_recognizer is not null && _stream is not null)
             {
-                EmitFinalIfAny();
+                EmitFinalIfAny("stop");
                 _recognizer.Reset(_stream);
             }
             _lastText = string.Empty;
+            sampleWrites = Task.WhenAll(_previousSampleWrites, _samples?.CloseAsync() ?? Task.CompletedTask,
+                _nextSamples?.CloseAsync() ?? Task.CompletedTask);
+            _samples = null;
+            _nextSamples = null;
         }
 
         if (waveIn is not null)
@@ -118,7 +154,7 @@ public sealed class SherpaOnnxAsrPlugin : IAsrPlugin, IAsrInputControl
             waveIn.RecordingStopped -= WaveInRecordingStopped;
             waveIn.Dispose();
         }
-        return Task.CompletedTask;
+        await sampleWrites.ConfigureAwait(false);
     }
 
     public ValueTask DisposeAsync()
@@ -140,7 +176,7 @@ public sealed class SherpaOnnxAsrPlugin : IAsrPlugin, IAsrInputControl
     {
         lock (_sync)
         {
-            if (!_inputEnabled || _recognizer is null || _stream is null) return;
+            if (sender != _waveIn || !_inputEnabled || _recognizer is null || _stream is null) return;
             try
             {
                 var sampleCount = e.BytesRecorded / 2;
@@ -152,6 +188,7 @@ public sealed class SherpaOnnxAsrPlugin : IAsrPlugin, IAsrInputControl
                     samples[i] = value / 32768.0f;
                 }
 
+                _samples?.Append(e.Buffer, e.BytesRecorded);
                 ProcessSamples(samples);
             }
             catch (Exception ex)
@@ -165,16 +202,18 @@ public sealed class SherpaOnnxAsrPlugin : IAsrPlugin, IAsrInputControl
     {
         lock (_sync)
         {
-            EmitFinalIfAny();
+            if (sender != _waveIn) return;
+            EmitFinalIfAny("recordingStopped");
             if (_recognizer is not null && _stream is not null) _recognizer.Reset(_stream);
             _lastText = string.Empty;
         }
         if (e.Exception is not null) RuntimeLog.Error("Sherpa-ONNX recording stopped with an error.", e.Exception);
     }
 
-    private void EmitFinalIfAny()
+    private void EmitFinalIfAny(string boundary)
     {
         if (!_inputEnabled && !_flushingRelease) return;
+        _samples?.Finish(_lastText, boundary);
         if (string.IsNullOrWhiteSpace(_lastText)) return;
         var text = _lastText;
         _lastText = string.Empty;
@@ -198,7 +237,7 @@ public sealed class SherpaOnnxAsrPlugin : IAsrPlugin, IAsrInputControl
             if (endpointReached) break;
         }
 
-        if (!endpointReached) EmitFinalIfAny();
+        if (!endpointReached) EmitFinalIfAny("release");
         ResetInputStream();
     }
 
@@ -213,8 +252,9 @@ public sealed class SherpaOnnxAsrPlugin : IAsrPlugin, IAsrInputControl
         if (!string.IsNullOrWhiteSpace(text)) _lastText = text;
         if (!_recognizer.IsEndpoint(_stream)) return false;
 
-        EmitFinalIfAny();
+        EmitFinalIfAny(_flushingRelease ? "release" : "endpoint");
         ResetInputStream();
+        if (AsrActivationModes.IsAlways(_options.ActivationMode)) SwitchSampleSession();
         return true;
     }
 
@@ -226,8 +266,10 @@ public sealed class SherpaOnnxAsrPlugin : IAsrPlugin, IAsrInputControl
 
     private void EnsureRecognizer(string modelPath)
     {
+        var paths = ResolveModelPaths(modelPath);
+        var hotwords = SelectHotwords(paths);
         var provider = NormalizeProvider(_options.SherpaProvider);
-        var decoding = _options.SherpaDecodingMethod == "modified_beam_search"
+        var decoding = hotwords.Length > 0 || _options.SherpaDecodingMethod == "modified_beam_search"
             ? "modified_beam_search"
             : "greedy_search";
         var threads = Math.Clamp(_options.SherpaNumThreads, 1, 16);
@@ -235,6 +277,8 @@ public sealed class SherpaOnnxAsrPlugin : IAsrPlugin, IAsrInputControl
             !string.Equals(_loadedModelPath, modelPath, StringComparison.OrdinalIgnoreCase) ||
             !string.Equals(_loadedProvider, provider, StringComparison.OrdinalIgnoreCase) ||
             _loadedThreads != threads ||
+            !_loadedHotwords.SequenceEqual(hotwords) ||
+            _loadedHotwordScore != _options.SherpaHotwordScore ||
             !string.Equals(_loadedDecoding, decoding, StringComparison.OrdinalIgnoreCase);
 
         if (!recreate)
@@ -244,7 +288,6 @@ public sealed class SherpaOnnxAsrPlugin : IAsrPlugin, IAsrInputControl
             return;
         }
 
-        var paths = ResolveModelPaths(modelPath);
         var config = new OnlineRecognizerConfig();
         config.FeatConfig.SampleRate = 16000;
         config.FeatConfig.FeatureDim = 80;
@@ -269,15 +312,63 @@ public sealed class SherpaOnnxAsrPlugin : IAsrPlugin, IAsrInputControl
         config.Rule2MinTrailingSilence = 0.35F;
         config.Rule3MinUtteranceLength = 10.0F;
 
+        var recognizer = CreateRecognizer(config, hotwords, (float)_options.SherpaHotwordScore);
+        OnlineStream stream;
+        try { stream = recognizer.CreateStream(); }
+        catch { recognizer.Dispose(); throw; }
         _stream?.Dispose();
         _recognizer?.Dispose();
-        _recognizer = new OnlineRecognizer(config);
-        _stream = _recognizer.CreateStream();
+        _recognizer = recognizer;
+        _stream = stream;
         _loadedModelPath = modelPath;
         _loadedProvider = provider;
         _loadedThreads = threads;
         _loadedDecoding = decoding;
+        _loadedHotwords = hotwords;
+        _loadedHotwordScore = _options.SherpaHotwordScore;
         _lastText = string.Empty;
+    }
+
+    private string[] SelectHotwords(SherpaModelPaths paths)
+    {
+        if (_options.SherpaHotwords.Length == 0) return [];
+        if (!paths.IsTransducer)
+        {
+            RuntimeLog.Warn("当前 Sherpa 模型不支持 Transducer 热词。");
+            return [];
+        }
+
+        var tokens = File.ReadLines(paths.Tokens)
+            .Select(line => line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault())
+            .ToHashSet(StringComparer.Ordinal);
+        var accepted = new List<string>();
+        foreach (var word in _options.SherpaHotwords)
+        {
+            // Native cjkchar biasing looks up each character in the token table.
+            if (word.EnumerateRunes().All(rune => !Rune.IsWhiteSpace(rune) && tokens.Contains(rune.ToString()))
+                && word.IndexOfAny([':', '#']) < 0)
+                accepted.Add(word);
+            else
+                RuntimeLog.Warn($"热词未载入（含空格、保留符号或模型字表外字符）：{word}");
+        }
+        return accepted.ToArray();
+    }
+
+    private static OnlineRecognizer CreateRecognizer(OnlineRecognizerConfig config, string[] hotwords, float score)
+    {
+        if (hotwords.Length == 0) return new OnlineRecognizer(config);
+        var path = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllLines(path, hotwords, new UTF8Encoding(false));
+            config.ModelConfig.ModelingUnit = "cjkchar";
+            config.HotwordsFile = path;
+            config.HotwordsScore = score;
+            var recognizer = new OnlineRecognizer(config);
+            RuntimeLog.Info($"已载入 {hotwords.Length} 个中文热词，解码方式为 modified_beam_search。");
+            return recognizer;
+        }
+        finally { File.Delete(path); }
     }
 
     private static string? ResolveModelDirectory(string? configuredPath)
